@@ -30,7 +30,7 @@ import { DashboardFunction } from '@gitroom/nestjs-libraries/integrations/dashbo
   [
     'TikTok can have one video or one picture or multiple pictures, it cannot be without an attachment.',
     'content_posting_method=DIRECT_POST publishes the post to the account. content_posting_method=UPLOAD does NOT publish: it only sends the media to the user inbox of the TikTok app, where the user must manually complete and publish it within 24 hours or it is discarded. Use DIRECT_POST unless the user explicitly asks to review or edit the post inside the TikTok app first.',
-    'With content_posting_method=UPLOAD, TikTok ignores every setting except the title / post content. Never tell the user that video_made_with_ai, privacy_level, duet, stitch, comment, autoAddMusic, brand_content_toggle or brand_organic_toggle will be applied in UPLOAD mode - they are silently discarded. If the user asks for any of those settings, tell them it requires DIRECT_POST.',
+    'With content_posting_method=UPLOAD, TikTok ignores every setting except the title / post content, and keeps those for photo posts only - a video arrives in the inbox without its caption (the description is empty or just "#Postiz"), so the user has to type the caption in the TikTok app. Never tell the user that video_made_with_ai, privacy_level, duet, stitch, comment, autoAddMusic, brand_content_toggle or brand_organic_toggle will be applied in UPLOAD mode - they are silently discarded. If the user asks for any of those settings, tell them it requires DIRECT_POST.',
     'video_made_with_ai, duet and stitch apply to video posts only. TikTok has no equivalent field for photo posts, so those settings are discarded when the attachment is a picture.',
   ].join(' ')
 )
@@ -304,7 +304,7 @@ export class TiktokProvider extends SocialAbstract implements SocialProvider {
       refresh_token: refreshToken,
     };
 
-    const { access_token, refresh_token, ...all } = await (
+    const { access_token, refresh_token, expires_in } = await (
       await fetch('https://open.tiktokapis.com/v2/oauth/token/', {
         headers: {
           'Content-Type': 'application/x-www-form-urlencoded',
@@ -332,7 +332,7 @@ export class TiktokProvider extends SocialAbstract implements SocialProvider {
 
     return {
       refreshToken: refresh_token,
-      expiresIn: dayjs().add(23, 'hours').unix() - dayjs().unix(),
+      expiresIn: Math.min(Number(expires_in) || 7200, 7200),
       accessToken: access_token,
       id: open_id.replace(/-/g, ''),
       name: display_name,
@@ -381,7 +381,7 @@ export class TiktokProvider extends SocialAbstract implements SocialProvider {
       }${process?.env?.FRONTEND_URL}/integrations/social/tiktok`,
     };
 
-    const { access_token, refresh_token, scope } = await (
+    const { access_token, refresh_token, scope, expires_in } = await (
       await fetch('https://open.tiktokapis.com/v2/oauth/token/', {
         headers: {
           'Content-Type': 'application/x-www-form-urlencoded',
@@ -414,7 +414,7 @@ export class TiktokProvider extends SocialAbstract implements SocialProvider {
       name: display_name,
       accessToken: access_token,
       refreshToken: refresh_token,
-      expiresIn: dayjs().add(23, 'hours').unix() - dayjs().unix(),
+      expiresIn: Math.min(Number(expires_in) || 7200, 7200),
       picture: avatar_url,
       username: username,
     };
@@ -1125,6 +1125,10 @@ export class TiktokProvider extends SocialAbstract implements SocialProvider {
     );
   }
 
+  analyticsDays() {
+    return [7, 30];
+  }
+
   async analytics(
     id: string,
     accessToken: string,
@@ -1147,6 +1151,9 @@ export class TiktokProvider extends SocialAbstract implements SocialProvider {
       const userStatsData = await userStatsResponse.json();
       const userStats = userStatsData?.data?.user;
 
+      // Every value is a snapshot taken now (account levels and the lifetime
+      // counts of the latest videos), hence 'latest'. The API has no date
+      // range for any of them, so there is no previous period to load.
       const result: AnalyticsData[] = [];
 
       if (userStats) {
@@ -1154,6 +1161,7 @@ export class TiktokProvider extends SocialAbstract implements SocialProvider {
           result.push({
             label: 'Followers',
             percentageChange: 0,
+            aggregation: 'latest',
             data: [{ total: String(userStats.follower_count), date: today }],
           });
         }
@@ -1162,6 +1170,7 @@ export class TiktokProvider extends SocialAbstract implements SocialProvider {
           result.push({
             label: 'Following',
             percentageChange: 0,
+            aggregation: 'latest',
             data: [{ total: String(userStats.following_count), date: today }],
           });
         }
@@ -1170,6 +1179,7 @@ export class TiktokProvider extends SocialAbstract implements SocialProvider {
           result.push({
             label: 'Total Likes',
             percentageChange: 0,
+            aggregation: 'latest',
             data: [{ total: String(userStats.likes_count), date: today }],
           });
         }
@@ -1178,6 +1188,7 @@ export class TiktokProvider extends SocialAbstract implements SocialProvider {
           result.push({
             label: 'Videos',
             percentageChange: 0,
+            aggregation: 'latest',
             data: [{ total: String(userStats.video_count), date: today }],
           });
         }
@@ -1236,24 +1247,28 @@ export class TiktokProvider extends SocialAbstract implements SocialProvider {
           result.push({
             label: 'Views',
             percentageChange: 0,
+            aggregation: 'latest',
             data: [{ total: String(totalViews), date: today }],
           });
 
           result.push({
             label: 'Recent Likes',
             percentageChange: 0,
+            aggregation: 'latest',
             data: [{ total: String(totalLikes), date: today }],
           });
 
           result.push({
             label: 'Recent Comments',
             percentageChange: 0,
+            aggregation: 'latest',
             data: [{ total: String(totalComments), date: today }],
           });
 
           result.push({
             label: 'Recent Shares',
             percentageChange: 0,
+            aggregation: 'latest',
             data: [{ total: String(totalShares), date: today }],
           });
         }
