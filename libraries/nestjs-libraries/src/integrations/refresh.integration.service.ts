@@ -30,7 +30,10 @@ export class RefreshIntegrationService {
 
     await this._integrationService.createOrUpdateIntegration(
       undefined,
-      !!socialProvider.oneTimeToken,
+      // a root that is a page id (older channels) names no login: other
+      // organizations' channels of that page can belong to other logins
+      !!socialProvider.oneTimeToken &&
+        !socialProvider.isPageId?.(integration.rootInternalId || ''),
       integration.organizationId,
       integration.name,
       integration.picture!,
@@ -39,7 +42,15 @@ export class RefreshIntegrationService {
       integration.providerIdentifier,
       refresh.accessToken,
       refresh.refreshToken,
-      refresh.expiresIn
+      refresh.expiresIn,
+      undefined,
+      false,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      // stored only if no reconnect moved the channel meanwhile
+      integration.rootInternalId
     );
 
     return refresh;
@@ -86,10 +97,16 @@ export class RefreshIntegrationService {
       return false as const;
     }
 
-    await this._integrationService.saveRefreshedAccountData(
-      integration,
-      refresh
-    );
+    // a channel reconnected meanwhile keeps the tokens of its new login, and
+    // this refresh's token is not used for it any more
+    if (
+      !(await this._integrationService.saveRefreshedAccountData(
+        integration,
+        refresh
+      ))
+    ) {
+      return false as const;
+    }
 
     return refresh;
   }

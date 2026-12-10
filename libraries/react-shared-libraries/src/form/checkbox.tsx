@@ -55,7 +55,7 @@ export const Checkbox = forwardRef<
         onClick={changeStatus}
         aria-disabled={disabled || undefined}
         className={clsx(
-          'rounded-[4px] select-none w-[24px] h-[24px] justify-center items-center flex text-white',
+          'rounded-[4px] select-none w-[24px] h-[24px] shrink-0 justify-center items-center flex text-white',
           disabled ? 'cursor-not-allowed' : 'cursor-pointer',
           variant === 'default' || !variant
             ? 'bg-forth'
