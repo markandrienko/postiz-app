@@ -684,7 +684,8 @@ export class IntegrationService {
   }
 
   // Stores a token refresh with the account's current name, picture and
-  // username; the replaced picture copy is removed
+  // username; the replaced picture copy is removed. False when the channel
+  // was deleted or reconnected meanwhile, and nothing was stored.
   async saveRefreshedAccountData(
     integration: Integration,
     details: AuthTokenDetails
@@ -693,7 +694,7 @@ export class IntegrationService {
 
     const { count } =
       await this._integrationRepository.updateRefreshedAccountData(
-        integration.id,
+        integration,
         {
           token: details.accessToken,
           refreshToken: details.refreshToken,
@@ -704,15 +705,17 @@ export class IntegrationService {
         }
       );
 
-    // deleted meanwhile: the new copy is not used by anything
+    // deleted or reconnected meanwhile: the new copy is not used by anything
     if (!count) {
       await this.removeChannelPicture(integration.id, picture);
-      return;
+      return false;
     }
 
     if (picture && integration.picture !== picture) {
       await this.removeChannelPicture(integration.id, integration.picture);
     }
+
+    return true;
   }
 
   // Clears the platform data of periodicDataRefresh channels that were

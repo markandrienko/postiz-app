@@ -1167,9 +1167,12 @@ export class IntegrationRepository {
 
   // Stores a token refresh with the account's current name, picture and
   // username. updateMany: a channel deleted meanwhile is left alone.
-  // The tokens are stored encrypted, like every other token write.
+  // The tokens are stored encrypted, like every other token write. Like a
+  // token renewal, it is only stored while the channel is still the one it was
+  // read as: a reconnect in between (another login or another provider) has
+  // tokens that must not be overwritten.
   async updateRefreshedAccountData(
-    id: string,
+    read: Pick<Integration, 'id' | 'rootInternalId' | 'providerIdentifier'>,
     data: {
       token: string;
       refreshToken?: string;
@@ -1181,7 +1184,9 @@ export class IntegrationRepository {
   ) {
     return this._integration.model.integration.updateMany({
       where: {
-        id,
+        id: read.id,
+        rootInternalId: read.rootInternalId,
+        providerIdentifier: read.providerIdentifier,
         deletedAt: null,
       },
       data: {
