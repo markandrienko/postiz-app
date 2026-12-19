@@ -30,20 +30,25 @@ import { ssrfSafeDispatcher } from '@gitroom/nestjs-libraries/dtos/webhooks/ssrf
 import { CreatePublicCommentDto } from '@gitroom/nestjs-libraries/dtos/comments/add.comment.dto';
 import { AutomationService } from '@gitroom/nestjs-libraries/database/prisma/automations/automation.service';
 import { UsersService } from '@gitroom/nestjs-libraries/database/prisma/users/users.service';
+import { AuthService as AccountAuthService } from '@gitroom/backend/services/auth/auth.service';
 import { ReviewAskLinkDto } from '@gitroom/nestjs-libraries/dtos/users/review-ask.dto';
+import { DeletionLinkDto } from '@gitroom/nestjs-libraries/dtos/users/deletion-link.dto';
+import { UploadFactory } from '@gitroom/nestjs-libraries/upload/upload.factory';
 
 const pump = promisify(pipeline);
 
 @ApiTags('Public')
 @Controller('/public')
 export class PublicController {
+  private storage = UploadFactory.createStorage();
   constructor(
     private _trackService: TrackService,
     private _agentGraphInsertService: AgentGraphInsertService,
     private _postsService: PostsService,
     private _subscriptionService: SubscriptionService,
     private _automationService: AutomationService,
-    private _usersService: UsersService
+    private _usersService: UsersService,
+    private _accountAuthService: AccountAuthService
   ) {}
   @Post('/agent')
   async createAgent(@Body() body: { text: string; apiKey: string }) {
@@ -126,6 +131,16 @@ export class PublicController {
     }
 
     return opened;
+  }
+
+  // Sent by the page of a deletion link, also once the account is gone
+  @Post('/delete-account-link')
+  async deletionLinkStatus(@Body() body: DeletionLinkDto) {
+    return {
+      deleted: await this._accountAuthService.isDeletionLinkAccountDeleted(
+        body.token
+      ),
+    };
   }
 
   @Get(`/posts/:id`)
@@ -247,6 +262,12 @@ export class PublicController {
       return res.status(400).send('Invalid video URL');
     }
 
+    // Only the videos of this server's storage (the media settings read their
+    // frames through here), any other URL would make it an open proxy
+    if (!this.storage.isStoredUrl(url)) {
+      return res.status(400).send('Invalid video URL');
+    }
+
     // Pass the browser's byte range on, so the <video> element can seek (the
     // thumbnail frame picker scrubs through the video). Only a single `bytes=`
     // range is forwarded, like the /api/uploads route accepts. identity
@@ -331,8 +352,11 @@ export class PublicController {
     const contentRange = r.headers.get('content-range');
     if (contentRange) res.setHeader('Content-Range', contentRange);
 
+    const encoding = r.headers.get('content-encoding');
     const len = r.headers.get('content-length');
-    if (len) res.setHeader('Content-Length', len);
+    if (len && (!encoding || encoding.toLowerCase() === 'identity')) {
+      res.setHeader('Content-Length', len);
+    }
 
     // Only advertise ranges the upstream really serves: claiming `bytes` while
     // answering every request with the whole file kept the browser from
