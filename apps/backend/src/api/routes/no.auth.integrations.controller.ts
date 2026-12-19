@@ -5,10 +5,14 @@ import {
   HttpException,
   Param,
   Post,
+  Req,
+  Res,
   UseFilters,
   UseGuards,
 } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
+import { Request, Response } from 'express';
+import { connectBrowser } from '@gitroom/backend/services/auth/auth.middleware';
 import { ioRedis } from '@gitroom/nestjs-libraries/redis/redis.service';
 import { ConnectIntegrationDto } from '@gitroom/nestjs-libraries/dtos/integrations/connect.integration.dto';
 import { IntegrationManager } from '@gitroom/nestjs-libraries/integrations/integration.manager';
@@ -50,7 +54,8 @@ export class NoAuthIntegrationsController {
   @UseFilters(new NotEnoughScopesFilter())
   async connectSocialMedia(
     @Param('integration') integration: string,
-    @Body() body: ConnectIntegrationDto
+    @Body() body: ConnectIntegrationDto,
+    @Req() req: Request
   ) {
     if (
       !this._integrationManager
@@ -72,20 +77,40 @@ export class NoAuthIntegrationsController {
     const getCodeVerifier = integrationProvider.customFields
       ? 'none'
       : storedVerifier;
+    const organization = await ioRedis.get(`organization:${body.state}`);
     if (!storedVerifier || (stateProvider && stateProvider !== integration)) {
       // The state expires after an hour and is deleted once used (page reload)
+      console.log(
+        `Connect link expired or already used for ${integration} in organization ${organization}`
+      );
       throw new HttpException(
         'This connection link expired or was already used, please connect the channel again',
         400
       );
     }
 
-    const organization = await ioRedis.get(`organization:${body.state}`);
     if (!organization) {
       throw new Error('Organization not found');
     }
 
     const org = await this._organizationService.getOrgById(organization);
+
+    // The dashboard and the connect link page leave a cookie in the browser
+    // that asked for the connection. A browser without it was only sent the
+    // platform's link, so its owner is told where the channel goes and asked
+    // first. Nothing of the state is used up, the page sends it again.
+    // Without HTTPS the frontend and the backend share no cookies
+    const browser = await ioRedis.get(`browser:${body.state}`);
+    if (
+      !process.env.NOT_SECURED &&
+      !body.confirmed &&
+      (!browser || browser !== req.cookies?.connect)
+    ) {
+      throw new HttpException(
+        { confirm: { platform: integrationProvider.name, workspace: org?.name } },
+        428
+      );
+    }
 
     if (!integrationProvider.customFields) {
       await ioRedis.del(`login:${body.state}`);
@@ -206,6 +231,11 @@ export class NoAuthIntegrationsController {
     });
 
     if (error) {
+      console.log(
+        `Connect rejected for ${integration} in organization ${org.id}${
+          refresh ? `, reconnect of channel ${refresh}` : ''
+        }: ${error}`
+      );
       throw new NotEnoughScopes(error);
     }
 
@@ -267,12 +297,20 @@ export class NoAuthIntegrationsController {
       // profile and moved in place. Throws for anything else. Runs after every
       // check that can reject the connect, so a rejection can never leave a
       // half-migrated channel behind.
-      await this._integrationService.migrateIntegration(
-        org.id,
-        refresh,
-        integration,
-        { id: String(id), username }
-      );
+      try {
+        await this._integrationService.migrateIntegration(
+          org.id,
+          refresh,
+          integration,
+          { id: String(id), username }
+        );
+      } catch (err) {
+        console.log(
+          `Reconnect rejected for ${integration} channel ${refresh} in organization ${org.id}, connected account ${id}:`,
+          err
+        );
+        throw err;
+      }
     } else if (!refresh) {
       // A fresh connect of a migration target for an account the org already
       // has on the source provider adopts that channel instead of creating a
@@ -503,7 +541,11 @@ export class NoAuthIntegrationsController {
   @UseGuards(ThrottlerRealIpGuard)
   @Throttle({ default: { limit: 30, ttl: 3600000 } })
   @Post('/public/connect/:token')
-  async startConnectLink(@Param('token') token: string) {
+  async startConnectLink(
+    @Param('token') token: string,
+    @Req() req: Request,
+    @Res({ passthrough: true }) response: Response
+  ) {
     // There is no org on the request for @CheckPolicies, and the link can be
     // older than the last channel the plan allows (or come from the MCP)
     const org = await this._organizationService.getOrgById(
@@ -529,7 +571,10 @@ export class NoAuthIntegrationsController {
       );
     }
 
-    return this._integrationService.startConnectLink(token);
+    return this._integrationService.startConnectLink(
+      token,
+      connectBrowser(req, response)
+    );
   }
 
   @Post('/extension-refresh')

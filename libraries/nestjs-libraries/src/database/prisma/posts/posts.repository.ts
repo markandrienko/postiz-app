@@ -169,8 +169,9 @@ export class PostsRepository {
   // bad_body failures whose message came from a provider handleErrors
   // mapping or a hand-written provider throw (unmapped API responses carry
   // the 'Unknown Error' placeholder instead). Internal debug strings (e.g.
-  // 'Refresh channel needed') and unmapped failures come out as null, except
-  // the two unconfirmed-post strings, which get the notification's text.
+  // 'No Post') and unmapped failures come out as null, except the two
+  // unconfirmed-post strings, which get the notification's text, and the
+  // reconnect / disabled channel stops, which get a fixed text.
   private curatedError(
     error?: string | null,
     integration?: { providerIdentifier: string; name: string }
@@ -189,6 +190,19 @@ export class PostsRepository {
         integration?.name
       } account before posting again to avoid duplicates.`;
     }
+    const reconnect = `We couldn't post to ${capitalize(
+      integration?.providerIdentifier
+    )} because your ${
+      integration?.name
+    } channel needs to be reconnected.`;
+    if (error === 'Refresh channel needed') {
+      return reconnect;
+    }
+    if (error === 'Channel disabled') {
+      return `We couldn't post to ${capitalize(
+        integration?.providerIdentifier
+      )} because your ${integration?.name} channel is disabled.`;
+    }
     try {
       const parsed = JSON.parse(error);
       const [type, message] = parsed?.cause?.failure?.message
@@ -197,6 +211,9 @@ export class PostsRepository {
             parsed?.failure?.cause?.applicationFailureInfo?.type,
             parsed?.failure?.cause?.message,
           ];
+      if (type === 'refresh_token') {
+        return reconnect;
+      }
       return type === 'bad_body' && message && message !== 'Unknown Error'
         ? message
         : null;
@@ -237,6 +254,7 @@ export class PostsRepository {
       releaseId: true,
       state: true,
       error: true,
+      note: true,
       intervalInDays: true,
       group: true,
       creationMethod: true,
@@ -719,6 +737,51 @@ export class PostsRepository {
     });
   }
 
+  async channelHasOtherNote(id: string) {
+    const post = await this._post.model.post.findUnique({
+      where: {
+        id,
+      },
+      select: {
+        integrationId: true,
+      },
+    });
+
+    if (!post?.integrationId) {
+      return false;
+    }
+
+    return !!(await this._post.model.post.findFirst({
+      where: {
+        integrationId: post.integrationId,
+        id: {
+          not: id,
+        },
+        note: {
+          not: null,
+        },
+        deletedAt: null,
+      },
+      select: {
+        id: true,
+      },
+    }));
+  }
+
+  setNote(id: string, note: string) {
+    return this._post.model.post.update({
+      where: {
+        id,
+      },
+      data: {
+        note,
+      },
+      select: {
+        id: true,
+      },
+    });
+  }
+
   updateReleaseId(
     id: string,
     orgId: string,
@@ -823,6 +886,7 @@ export class PostsRepository {
               state: isDraft ? 'DRAFT' : 'QUEUE',
               releaseId: null,
               releaseURL: null,
+              note: null,
             }
           : {}),
       },
@@ -1432,6 +1496,7 @@ export class PostsRepository {
       publishDate: true,
       releaseURL: true,
       state: true,
+      note: true,
       integration: {
         select: {
           id: true,
